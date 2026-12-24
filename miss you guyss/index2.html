@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>I miss you My guyss...</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@600;700&family=Noto+Sans+Arabic:wght@600&family=Noto+Sans+Bengali:wght@600&family=Noto+Sans+Devanagari:wght@600&family=Noto+Sans+JP:wght@600&family=Noto+Sans+KR:wght@600&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    background: #000;
+    color: #fff;
+    font-family: 'Inter', 'Noto Sans Devanagari', 'Noto Sans Bengali', 'Noto Sans Arabic', 'Noto Sans KR', 'Noto Sans JP', sans-serif;
+    overflow: hidden;
+    height: 100dvh;
+    width: 100vw;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+    overscroll-behavior: none;
+  }
+
+  canvas {
+    display: block;
+    width: 100vw;
+    height: 100dvh;
+    cursor: crosshair;
+    touch-action: none;
+  }
+
+  #musicBtn {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 10;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    font-size: 18px;
+    cursor: pointer;
+    backdrop-filter: blur(6px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="canvas"></canvas>
+<audio id="bgMusic" src="song.mp3" loop preload="auto"></audio>
+<button id="musicBtn" aria-label="Toggle music">🔇</button>
+
+<script>
+const PHOTO_PATH = 'myphoto.png';
+
+const EYE_X_RATIO = 0.50;
+const EYE_Y_RATIO = 0.36;
+const INTRO_ZOOM = 4.2;
+
+// Idle animation settings (triggers after 4 seconds of no movement)
+const IDLE_DELAY = 4000;
+const IDLE_ANIMS = ['typewriter', 'tornado', 'scatter', 'rain'];
+let lastActivity = performance.now();
+let idleActive = false;
+let idleStartTime = 0;
+let idleAnimIndex = -1;
+let idleCorner = { x: 0, y: 0 };
+let tiles = [];
+
+function pickNextIdleAnim(now) {
+  idleActive = true;
+  idleStartTime = now;
+  let next;
+  do {
+    next = Math.floor(Math.random() * IDLE_ANIMS.length);
+  } while (next === idleAnimIndex && IDLE_ANIMS.length > 1);
+  idleAnimIndex = next;
+
+  const corners = [
+    { x: -W * 0.15, y: -H * 0.15 },
+    { x: W * 1.15, y: -H * 0.15 },
+    { x: -W * 0.15, y: H * 1.15 },
+    { x: W * 1.15, y: H * 1.15 }
+  ];
+  idleCorner = corners[Math.floor(Math.random() * corners.length)];
+}
+
+function resetIdle() {
+  lastActivity = performance.now();
+  idleActive = false;
+}
+
+let introStarted = false;
+
+const PHRASES_12 = [
+  "I miss you guyss",
+  "मुझे तुम्हारी याद आ रही है गाइज़्ज़",
+  "আমি তোমাকে মিস করছি গাইজ",
+  "Tu me manques guyss",
+  "Te extraño guyss",
+  "Mi manchi guyss",
+  "Ich vermisse dich guyss",
+  "보고 싶어 가이즈",
+  "会いたいよ ガイズ",
+  "Seni özledim gayz",
+  "Я скучаю по тебе, гайс",
+  "أشتاق إليك يا غايز"
+];
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+
+let HI_RES = 5;
+let patchRad = 42;
+
+const sampleCanvas = document.createElement('canvas');
+const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+
+const bwCanvas = document.createElement('canvas');
+const bwCtx = bwCanvas.getContext('2d');
+
+// ✅ Lightweight 1x copy strictly for buttery-smooth 60-120fps tile animations
+const animCanvas = document.createElement('canvas');
+const animCtx = animCanvas.getContext('2d');
+
+const skinTextCanvas = document.createElement('canvas');
+const skinTextCtx = skinTextCanvas.getContext('2d');
+
+const patchCanvas = document.createElement('canvas');
+const patchCtx = patchCanvas.getContext('2d');
+
+let W, H, DPR, drawW, drawH, offsetX, offsetY;
+let loadedImage = null;
+let imgData = null;
+let lastW = 0, lastH = 0;
+
+const pointer = { x: 0, y: 0, active: false };
+const cam = { x: 0, y: 0, zoom: 1, alpha: 0 };
+const spot = { x: 0, y: 0 };
+let lastTime = performance.now();
+let lastTapTime = 0;
+
+function buildTiles() {
+  tiles = [];
+  if (!drawW || !drawH) return;
+  const cols = W <= 768 ? 10 : 14;
+  const rows = W <= 768 ? 14 : 18;
+  const tw = drawW / cols;
+  const th = drawH / rows;
+  const maxDist = Math.hypot(drawW / 2, drawH / 2);
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const tx = offsetX + c * tw;
+      const ty = offsetY + r * th;
+      const cx = tx + tw / 2;
+      const cy = ty + th / 2;
+      const dx = cx - (offsetX + drawW / 2);
+      const dy = cy - (offsetY + drawH / 2);
+      const dist = Math.hypot(dx, dy) / maxDist;
+      const angle = Math.atan2(dy, dx);
+
+      tiles.push({
+        // Source coords mapped to the lightweight 1x animCanvas = zero GPU lag
+        sx: c * tw,
+        sy: r * th,
+        sw: tw,
+        sh: th,
+        tx, ty, tw, th,
+        cx, cy, dist, angle,
+        col: c,
+        row: r,
+        delay: Math.random() * 0.42,
+        rainDelay: (c / cols) * 0.25 + Math.random() * 0.35,
+        spin: (Math.random() > 0.5 ? 1 : -1) * (2.5 + Math.random() * 3.5),
+        scatterX: (Math.random() - 0.5) * W * 1.2,
+        scatterY: (Math.random() - 0.5) * H * 1.2
+      });
+    }
+  }
+}
+
+function buildPortrait() {
+  const rect = canvas.getBoundingClientRect();
+  W = Math.max(1, Math.round(rect.width || window.innerWidth));
+  H = Math.max(1, Math.round(rect.height || window.innerHeight));
+  lastW = W;
+  lastH = H;
+
+  const isMobile = W <= 768 || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  HI_RES = isMobile ? 3 : 5;
+  patchRad = isMobile ? 34 : 42;
+
+  canvas.width = Math.floor(W * DPR);
+  canvas.height = Math.floor(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  if (!loadedImage) {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.font = `500 ${isMobile ? 12 : 14}px Inter, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText(`Place "${PHOTO_PATH}" in the same folder as index.html`, W / 2, H / 2);
+    return;
+  }
+
+  const padding = isMobile ? 0.98 : 0.96;
+  const scale = Math.min((W * padding) / loadedImage.width, (H * padding) / loadedImage.height);
+  drawW = Math.max(1, Math.floor(loadedImage.width * scale));
+  drawH = Math.max(1, Math.floor(loadedImage.height * scale));
+  offsetX = Math.floor((W - drawW) / 2);
+  offsetY = Math.floor((H - drawH) / 2);
+
+  if (!introStarted) {
+    introStarted = true;
+    cam.x = offsetX + drawW * EYE_X_RATIO;
+    cam.y = offsetY + drawH * EYE_Y_RATIO;
+    cam.zoom = INTRO_ZOOM;
+    cam.alpha = 0;
+    spot.x = cam.x;
+    spot.y = cam.y;
+  } else {
+    cam.x = spot.x = W / 2;
+    cam.y = spot.y = H / 2;
+  }
+
+  const maxDim = Math.max(drawW, drawH);
+  if (maxDim * HI_RES > 4096) {
+    HI_RES = Math.max(2, Math.floor(4096 / maxDim));
+  }
+
+  sampleCanvas.width = drawW;
+  sampleCanvas.height = drawH;
+  sampleCtx.imageSmoothingEnabled = true;
+  sampleCtx.imageSmoothingQuality = 'high';
+  sampleCtx.drawImage(loadedImage, 0, 0, drawW, drawH);
+
+  try {
+    imgData = sampleCtx.getImageData(0, 0, drawW, drawH).data;
+  } catch (e) {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#fff';
+    ctx.font = '500 13px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Open with a local server (e.g. Live Server) to read the photo.', W / 2, H / 2);
+    return;
+  }
+
+  const hW = drawW * HI_RES;
+  const hH = drawH * HI_RES;
+  bwCanvas.width = skinTextCanvas.width = hW;
+  bwCanvas.height = skinTextCanvas.height = hH;
+
+  const baseFont = Math.max(3.8, Math.min(5.0, drawW / 120));
+  const fontSize = baseFont * HI_RES;
+  const rowStep = (baseFont * 0.98) * HI_RES;
+  const fontStr = `700 ${fontSize}px 'Inter', 'Noto Sans Devanagari', 'Noto Sans Bengali', 'Noto Sans Arabic', 'Noto Sans KR', 'Noto Sans JP', sans-serif`;
+
+  bwCtx.fillStyle = '#000';
+  bwCtx.fillRect(0, 0, hW, hH);
+  bwCtx.font = fontStr;
+  bwCtx.textBaseline = 'top';
+  bwCtx.fillStyle = '#ffffff';
+
+  skinTextCtx.clearRect(0, 0, hW, hH);
+  skinTextCtx.font = fontStr;
+  skinTextCtx.textBaseline = 'top';
+  skinTextCtx.fillStyle = '#ffffff';
+
+  let idx = 0;
+  for (let y = 0; y < hH; y += rowStep) {
+    let x = -Math.random() * 14 * HI_RES;
+    while (x < hW) {
+      const phrase = PHRASES_12[idx % PHRASES_12.length];
+      bwCtx.fillText(phrase, x, y);
+      skinTextCtx.fillText(phrase, x, y);
+      x += bwCtx.measureText(phrase).width + (baseFont * 0.64) * HI_RES;
+      idx++;
+    }
+  }
+
+  skinTextCtx.globalCompositeOperation = 'source-in';
+  skinTextCtx.imageSmoothingEnabled = true;
+  skinTextCtx.imageSmoothingQuality = 'high';
+  skinTextCtx.drawImage(sampleCanvas, 0, 0, hW, hH);
+  skinTextCtx.globalCompositeOperation = 'source-over';
+
+  const bwBuf = document.createElement('canvas');
+  bwBuf.width = drawW;
+  bwBuf.height = drawH;
+  const bCtx = bwBuf.getContext('2d');
+  const bwImg = bCtx.createImageData(drawW, drawH);
+  const bd = bwImg.data;
+  for (let i = 0; i < imgData.length; i += 4) {
+    let lum = 0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2];
+    lum = Math.max(0, Math.min(255, (lum - 108) * 1.48 + 108));
+    if (lum < 20) lum *= 0.22;
+    bd[i] = bd[i + 1] = bd[i + 2] = lum;
+    bd[i + 3] = 255;
+  }
+  bCtx.putImageData(bwImg, 0, 0);
+
+  bwCtx.globalCompositeOperation = 'multiply';
+  bwCtx.imageSmoothingEnabled = true;
+  bwCtx.imageSmoothingQuality = 'high';
+  bwCtx.drawImage(bwBuf, 0, 0, hW, hH);
+  bwCtx.globalCompositeOperation = 'source-over';
+
+  // Downscale once into the fast 1x animation canvas
+  animCanvas.width = drawW;
+  animCanvas.height = drawH;
+  animCtx.imageSmoothingEnabled = true;
+  animCtx.imageSmoothingQuality = 'high';
+  animCtx.drawImage(bwCanvas, 0, 0, drawW, drawH);
+
+  const pSize = patchRad * 2 * HI_RES;
+  patchCanvas.width = pSize;
+  patchCanvas.height = pSize;
+
+  buildTiles();
+}
+
+function easeOutCubic(t) {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function render(now) {
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+
+  if (loadedImage && imgData) {
+    let targetX = W / 2;
+    let targetY = H / 2;
+    let targetZoom = 1.0;
+    let targetAlpha = 0;
+
+    if (pointer.active) {
+      const inside =
+        pointer.x >= offsetX && pointer.x <= offsetX + drawW &&
+        pointer.y >= offsetY && pointer.y <= offsetY + drawH;
+
+      if (inside) {
+        targetZoom = 5.0;
+        targetX = pointer.x;
+        targetY = pointer.y;
+        targetAlpha = 1;
+      }
+    }
+
+    const camEase = pointer.active ? (1 - Math.exp(-5.0 * dt)) : (1 - Math.exp(-2.0 * dt));
+    const zoomEase = pointer.active ? (1 - Math.exp(-4.0 * dt)) : (1 - Math.exp(-1.8 * dt));
+    const spotEase = 1 - Math.exp(-12.0 * dt);
+    const alphaEase = 1 - Math.exp(-7.0 * dt);
+
+    cam.x += (targetX - cam.x) * camEase;
+    cam.y += (targetY - cam.y) * camEase;
+    cam.zoom += (targetZoom - cam.zoom) * zoomEase;
+    spot.x += (targetX - spot.x) * spotEase;
+    spot.y += (targetY - spot.y) * spotEase;
+    cam.alpha += (targetAlpha - cam.alpha) * alphaEase;
+
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.scale(cam.zoom, cam.zoom);
+    ctx.translate(-cam.x, -cam.y);
+
+    if (!pointer.active && !idleActive && (now - lastActivity > IDLE_DELAY)) {
+      pickNextIdleAnim(now);
+    }
+
+    if (idleActive) {
+      const elapsed = (now - idleStartTime) / 1000;
+      const mode = IDLE_ANIMS[idleAnimIndex];
+
+      // Tornado is strictly 6.0s total (0.45s vanish + 4.00s tornado + 1.55s hold)
+      const vanishDur = mode === 'tornado' ? 0.45 : 0.65;
+      const buildDur  = mode === 'tornado' ? 4.00 : 4.20;
+      const holdDur   = mode === 'tornado' ? 1.55 : 1.50;
+
+      if (elapsed < vanishDur) {
+        const fade = 1 - easeOutCubic(elapsed / vanishDur);
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.drawImage(animCanvas, offsetX, offsetY, drawW, drawH);
+        ctx.restore();
+      } else {
+        const buildT = Math.min(1, (elapsed - vanishDur) / buildDur);
+
+        if (buildT >= 1) {
+          // Crisp full-resolution finished frame while holding
+          ctx.drawImage(bwCanvas, offsetX, offsetY, drawW, drawH);
+        } else if (mode === 'typewriter') {
+          const rows = 30;
+          const rowH = drawH / rows;
+          const totalPos = buildT * rows;
+          const currentRow = Math.floor(totalPos);
+          const rowProgress = totalPos - currentRow;
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(offsetX, offsetY, drawW, currentRow * rowH);
+          ctx.rect(offsetX, offsetY + currentRow * rowH, drawW * rowProgress, rowH);
+          ctx.clip();
+          ctx.drawImage(animCanvas, offsetX, offsetY, drawW, drawH);
+          ctx.restore();
+
+          const penX = offsetX + drawW * rowProgress;
+          const penY = offsetY + currentRow * rowH;
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+          ctx.fillRect(penX - 2, penY, 4, rowH);
+
+        } else if (mode === 'tornado') {
+          const swirlSpeed = 8.5;
+          for (let i = 0; i < tiles.length; i++) {
+            const t = tiles[i];
+            const localP = Math.max(0, Math.min(1, (buildT - t.delay * 0.55) / (1 - t.delay * 0.55)));
+            if (localP <= 0) continue;
+
+            const ease = Math.pow(localP, 2.0);
+            const inv = 1 - ease;
+            const chaosX = t.scatterX * inv * 0.7;
+            const chaosY = t.scatterY * inv * 0.7;
+
+            const baseX = idleCorner.x + (t.cx - idleCorner.x) * ease + chaosX;
+            const baseY = idleCorner.y + (t.cy - idleCorner.y) * ease + chaosY;
+            const swirlRadius = inv * Math.min(W, H) * 0.36;
+            const swirlAngle = t.angle + inv * Math.PI * swirlSpeed * (i % 2 === 0 ? 1 : -1);
+
+            ctx.save();
+            ctx.globalAlpha = Math.min(1, localP * 1.5);
+            ctx.translate(baseX + Math.cos(swirlAngle) * swirlRadius, baseY + Math.sin(swirlAngle) * swirlRadius);
+            ctx.rotate(inv * t.spin * 2.0);
+            const sc = 0.25 + ease * 0.75;
+            ctx.scale(sc, sc);
+            ctx.drawImage(animCanvas, t.sx, t.sy, t.sw, t.sh, -t.tw / 2, -t.th / 2, t.tw + 0.6, t.th + 0.6);
+            ctx.restore();
+          }
+
+        } else if (mode === 'scatter') {
+          for (let i = 0; i < tiles.length; i++) {
+            const t = tiles[i];
+            const localP = Math.max(0, Math.min(1, (buildT - t.delay * 0.7) / (1 - t.delay * 0.7)));
+            if (localP <= 0) continue;
+            const ease = easeOutCubic(localP);
+            const inv = 1 - ease;
+
+            ctx.save();
+            ctx.globalAlpha = Math.min(1, localP * 1.3);
+            ctx.translate(t.cx + t.scatterX * inv, t.cy + t.scatterY * inv);
+            ctx.rotate(inv * t.spin);
+            ctx.drawImage(animCanvas, t.sx, t.sy, t.sw, t.sh, -t.tw / 2, -t.th / 2, t.tw + 0.6, t.th + 0.6);
+            ctx.restore();
+          }
+
+        } else if (mode === 'rain') {
+          for (let i = 0; i < tiles.length; i++) {
+            const t = tiles[i];
+            const localP = Math.max(0, Math.min(1, (buildT - t.rainDelay) / (1 - t.rainDelay)));
+            if (localP <= 0) continue;
+            const ease = easeOutCubic(localP);
+            const inv = 1 - ease;
+
+            ctx.save();
+            ctx.globalAlpha = Math.min(1, localP * 1.4);
+            ctx.drawImage(animCanvas, t.sx, t.sy, t.sw, t.sh, t.tx, t.ty - inv * H * 1.1, t.tw + 0.6, t.th + 0.6);
+            ctx.restore();
+          }
+        }
+      }
+
+      if (elapsed > vanishDur + buildDur + holdDur) {
+        pickNextIdleAnim(now);
+      }
+
+    } else {
+      ctx.drawImage(bwCanvas, offsetX, offsetY, drawW, drawH);
+
+      if (cam.alpha > 0.01) {
+        const pSize = patchRad * 2 * HI_RES;
+        const srcX = Math.floor((spot.x - offsetX - patchRad) * HI_RES);
+        const srcY = Math.floor((spot.y - offsetY - patchRad) * HI_RES);
+
+        patchCtx.clearRect(0, 0, pSize, pSize);
+        patchCtx.globalCompositeOperation = 'source-over';
+        patchCtx.drawImage(skinTextCanvas, srcX, srcY, pSize, pSize, 0, 0, pSize, pSize);
+
+        patchCtx.globalCompositeOperation = 'destination-in';
+        const grad = patchCtx.createRadialGradient(
+          pSize / 2, pSize / 2, patchRad * 0.15 * HI_RES,
+          pSize / 2, pSize / 2, pSize / 2
+        );
+        grad.addColorStop(0, `rgba(255,255,255,${cam.alpha})`);
+        grad.addColorStop(0.55, `rgba(255,255,255,${0.65 * cam.alpha})`);
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+        patchCtx.fillStyle = grad;
+        patchCtx.fillRect(0, 0, pSize, pSize);
+
+        ctx.drawImage(patchCanvas, spot.x - patchRad, spot.y - patchRad, patchRad * 2, patchRad * 2);
+      }
+    }
+
+    ctx.restore();
+  }
+
+  requestAnimationFrame(render);
+}
+
+const bgMusic = document.getElementById('bgMusic');
+const musicBtn = document.getElementById('musicBtn');
+let musicStarted = false;
+
+bgMusic.volume = 0.6;
+
+function startMusic() {
+  if (musicStarted) return;
+  bgMusic.play().then(() => {
+    musicStarted = true;
+    musicBtn.textContent = '🔊';
+  }).catch(() => {});
+}
+
+window.addEventListener('pointerdown', startMusic, { once: true });
+canvas.addEventListener('touchstart', startMusic, { once: true });
+
+musicBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  resetIdle();
+  if (bgMusic.paused) {
+    bgMusic.play();
+    musicBtn.textContent = '🔊';
+  } else {
+    bgMusic.pause();
+    musicBtn.textContent = '🔇';
+  }
+});
+
+function updatePointer(clientX, clientY) {
+  resetIdle();
+  const rect = canvas.getBoundingClientRect();
+  const x = clientX - rect.left;
+  const y = clientY - rect.top;
+  if (!pointer.active) {
+    spot.x = x;
+    spot.y = y;
+  }
+  pointer.x = x;
+  pointer.y = y;
+  pointer.active = true;
+}
+
+window.addEventListener('mousemove', (e) => updatePointer(e.clientX, e.clientY));
+window.addEventListener('mouseleave', () => { pointer.active = false; });
+
+canvas.addEventListener('touchstart', (e) => {
+  if (e.touches.length > 0) {
+    e.preventDefault();
+    const now = performance.now();
+    const t = e.touches[0];
+
+    if (now - lastTapTime < 300) {
+      resetIdle();
+      pointer.active = false;
+      lastTapTime = 0;
+      return;
+    }
+
+    lastTapTime = now;
+    updatePointer(t.clientX, t.clientY);
+  }
+}, { passive: false });
+
+canvas.addEventListener('touchmove', (e) => {
+  if (e.touches.length > 0) {
+    e.preventDefault();
+    const t = e.touches[0];
+    updatePointer(t.clientX, t.clientY);
+  }
+}, { passive: false });
+
+canvas.addEventListener('touchend', () => { pointer.active = false; });
+canvas.addEventListener('touchcancel', () => { pointer.active = false; });
+
+canvas.addEventListener('dblclick', () => {
+  resetIdle();
+  pointer.active = false;
+});
+
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    const rw = Math.round(window.innerWidth);
+    const rh = Math.round(window.innerHeight);
+    if (Math.abs(rw - lastW) > 2 || Math.abs(rh - lastH) > 2) {
+      buildPortrait();
+    }
+  }, 150);
+});
+
+const img = new Image();
+img.onload = () => { loadedImage = img; buildPortrait(); };
+img.onerror = buildPortrait;
+img.src = PHOTO_PATH;
+
+buildPortrait();
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
